@@ -4,7 +4,7 @@
 
 This project is a terminal chatbot built on **Node.js 26 ES Modules** communicating directly with the **Google Gemini REST API (`generateContent`)** using native `fetch` (with no Google GenAI SDK dependency).
 
-It implements multi-turn conversation memory, native function calling, modular tool decoupling, strict input validation, security boundaries, and cycle-integrity protection against infinite tool-calling loops.
+It implements multi-turn conversation memory, native function calling, modular tool decoupling, strict bidirectional input/output validation, prototype pollution defense, Denial-of-Service array bounding, security boundaries, and cycle-integrity protection against infinite tool-calling loops.
 
 ---
 
@@ -16,18 +16,18 @@ llm-api-app/
 ├── tools/
 │   ├── multiply.js           # Pure JS functions: multiply({ a, b }), multiplyMany({ numbers })
 │   ├── declarations.js       # OpenAPI 3.0 tool declarations for Gemini REST API
-│   ├── registry.js           # Trusted tool registry, strict validation & execution engine
+│   ├── registry.js           # Trusted tool registry, strict validation, defense & execution engine
 │   └── index.js              # Barrel export module
 ├── test-scenarios.js         # Schema, direct execution & input rejection unit tests
 ├── test-conversation-flow.js # Multi-turn flow verification for conversation history
 ├── test-tool-rounds.js       # Maximum tool-round protection & cycle integrity test suite
 ├── package.json              # Package metadata and test scripts
 ├── README.md                 # Project documentation and usage guide
-├── CODE_REVIEW_SUMMARY.md    # This architectural summary
+├── CODE_REVIEW_SUMMARY_1.md  # This architectural summary
 └── .env                      # Environment configuration (GEMINI_API_KEY, GEMINI_MODEL, MAX_TOOL_ROUNDS)
 ```
 
-### Turn Orchestration Flow
+### Turn Orchestration & Tool Execution Flow
 
 ```mermaid
 flowchart TD
@@ -37,12 +37,19 @@ flowchart TD
     API --> Gemini["Gemini REST API"]
     Gemini --> Decision{"Response Type"}
     Decision -- "Text Content" --> Display["Display to User & Commit to History"]
-    Decision -- "Function Call(s)" --> Registry["tools/registry.js (validate)"]
-    Registry -- "Invalid / Unknown" --> ErrResp["Return Error FunctionResponse"]
-    Registry -- "Valid" --> Exec["tools/multiply.js (execute)"]
-    Exec --> SuccessResp["Return Result FunctionResponse"]
-    ErrResp --> UpdateHistory["Append Model Turn + User FunctionResponse Turn"]
-    SuccessResp --> UpdateHistory
+    Decision -- "Function Call(s)" --> Envelope["Envelope & ID Validation"]
+    Envelope -- "Invalid" --> ThrowEnv["Throw Invalid Call Error"]
+    Envelope -- "Valid" --> RegistryCheck{"Object.hasOwn(toolRegistry, name)?"}
+    RegistryCheck -- "No (Unknown / Prototype)" --> WarnResp["Return Security Error Response"]
+    RegistryCheck -- "Yes" --> ValInput["1. tool.validate(args)"]
+    ValInput -- "Invalid" --> CatchErr["Catch & Return Error Response"]
+    ValInput -- "Valid" --> Exec["2. tool.execute(args)"]
+    Exec --> ValOutput["3. tool.validateResult(rawResult)"]
+    ValOutput -- "Invalid" --> CatchErr
+    ValOutput -- "Valid" --> Format["4. Format functionResponse"]
+    CatchErr --> UpdateHistory["Append Model Turn + User FunctionResponse Turn"]
+    WarnResp --> UpdateHistory
+    Format --> UpdateHistory
     UpdateHistory --> CheckCeiling{"Rounds < MAX_ROUNDS?"}
     CheckCeiling -- "Yes" --> API
     CheckCeiling -- "Exceeded & Pending" --> ThrowError["Abort Turn & Preserve History"]
@@ -63,12 +70,31 @@ flowchart TD
 - Explicitly guides Gemini on when to choose `multiplyMany` (e.g. sequences, lists, ranges) vs `multiply` (pairwise math).
 
 ### C. Tool Registry & Security Engine (`tools/registry.js`)
-- **Trusted Whitelist:** Only functions explicitly registered in `toolRegistry` can ever be executed.
-- **Strict Type Validation:**
-  - `multiply`: Validates `a` and `b` are numbers and satisfies `Number.isFinite`.
-  - `multiplyMany`: Validates `numbers` is a non-empty array with all elements being finite numbers.
-- **Zero Insecure Primitives:** Never uses `eval()` or `new Function()`.
-- **Fault-Tolerant Execution:** If validation fails or an unknown tool is requested, it packages an `{ error: "..." }` response payload back to the model rather than crashing the Node process.
+`tools/registry.js` acts as the fortified boundary between untrusted model outputs and local execution:
+
+1. **Prototype Pollution & Traversal Defense (`Object.hasOwn`):**
+   - Direct object indexing (`toolRegistry[name]`) is vulnerable to looking up prototype properties like `toString`, `valueOf`, `constructor`, or `__proto__`.
+   - The registry verifies ownership via `Object.hasOwn(toolRegistry, name)`. Any call attempting to invoke inherited properties is rejected with a security warning before execution.
+2. **Strict Arguments Object Validation (`validateArgumentsObject`):**
+   - Guards against JavaScript quirks (`typeof null === "object"` and `typeof [] === "object"`).
+   - Rejects `null`, non-object, and array payloads, ensuring model-generated arguments are strictly dictionaries conforming to OpenAPI specifications.
+3. **Denial-of-Service (DoS) Array Cap (`MAX_MULTIPLY_MANY_ITEMS = 100`):**
+   - Limits input arrays in `multiplyMany` to 100 elements, preventing runaway model loops or excessive memory and CPU consumption on the event loop.
+4. **Defensive Shallow Copying:**
+   - In `multiplyMany.validate`, returns `{ numbers: [...numbers] }` to prevent caller reference mutation and strip non-standard properties from the incoming array.
+5. **Bidirectional Contract Validation (`validateNumericResult`):**
+   - Validates outputs before returning them to Gemini (`typeof result === "number" && Number.isFinite(result)`).
+   - Prevents calculations producing `NaN` or `Infinity` from silently converting to `null` in standard JSON serialization (`JSON.stringify({ result: Infinity }) === '{"result":null}'`), ensuring Gemini receives accurate diagnostics if an operation fails.
+6. **Model Envelope & ID Sanitization:**
+   - Validates that `functionCall` is a non-null object with a non-empty string `name`.
+   - Validates that optional call `id` is a valid string before echoing it back in the function response part.
+7. **Structured 4-Phase Pipeline:**
+   - **Step 1:** Input Validation (`tool.validate(args)`)
+   - **Step 2:** Trusted Execution (`await tool.execute(validatedArgs)`)
+   - **Step 3:** Result Validation (`tool.validateResult(rawResult)`)
+   - **Step 4:** Standardized Response Envelope (`{ functionResponse: ... }`)
+8. **Fault-Tolerant Error Containment:**
+   - All validation and execution errors are caught in an isolated `try/catch` and formatted into an `{ error: error.message }` response payload, allowing concurrent tool calls in a batch to complete independently without crashing the process.
 
 ### D. Gemini API Integration (`callGeminiApi` in `index.js`)
 - Sends payload containing `contents` and optional `tools`.
@@ -116,8 +142,13 @@ The test suite is structured into 3 modular files executed via `npm test`:
 
 ## 6. Key Strengths of the Implementation
 
-1. **Production-Ready Modularity:** Business logic, tool declarations, registry security, and CLI orchestration are decoupled into separate files.
-2. **Defensive Programming:** Protection against memory leaks, infinite agent loops, corrupted turn sequences, and invalid tool arguments.
-3. **Optimized Token & Latency Usage:** Both fine-grained (`multiply`) and bulk (`multiplyMany`) tools allow Gemini to solve complex math in a single round-trip instead of dozens of sequential HTTP calls.
-4. **Gemini Protocol Fidelity:** 100% compliant with the Gemini v1beta REST specification, ensuring thought signatures and function call IDs are preserved across multi-turn interactions.
-
+1. **Production-Ready Modularity:** Business logic, tool declarations, registry security, and CLI orchestration are decoupled into dedicated modules.
+2. **Defense-in-Depth Architecture:**
+   - Prototype pollution protection via `Object.hasOwn`.
+   - Two-way contract validation (incoming arguments and outgoing calculation results).
+   - Denial-of-Service array bounds caps (`MAX_MULTIPLY_MANY_ITEMS = 100`).
+   - Shallow cloning to prevent argument reference mutation.
+3. **Resilient Error Containment:** Individual tool validation and execution errors return standard error payloads to Gemini without terminating concurrent operations or corrupting state.
+4. **Agent Cycle Integrity:** Strict protection against infinite tool-calling loops and atomic commit guarantees ensuring incomplete turns are never persisted to conversation history.
+5. **Optimized Token & Latency Usage:** Both fine-grained (`multiply`) and bulk (`multiplyMany`) tools allow Gemini to solve complex math in a single round-trip instead of dozens of sequential HTTP calls.
+6. **Gemini Protocol Fidelity:** 100% compliant with the Gemini v1beta REST specification, ensuring thought signatures and function call IDs are preserved across multi-turn interactions.
