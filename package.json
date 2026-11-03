@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node test-scenarios.js && node test-conversation-flow.js && node test-tool-rounds.js",
     "start": "node index.js"
   },
   "keywords": [],
