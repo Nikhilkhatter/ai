@@ -7,7 +7,7 @@ import {
 } from "./memory/memoryStore.js";
 
 // Add a memory
-/* await addMemory({
+await addMemory({
     text: "I prefer JavaScript over Python.",
     category: "preference"
 });
@@ -20,7 +20,7 @@ await addMemory({
 await addMemory({
     text: "I prefer dark mode.",
     category: "preference"
-}); */
+});
 
 
 // Retrieve all memories

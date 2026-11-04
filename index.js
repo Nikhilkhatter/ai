@@ -1,41 +1,77 @@
 import dotenv from "dotenv";
 import readline from "node:readline";
 import { stdin as input, stdout as output } from "node:process";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 
-// Import modular tool components from their dedicated files
+// Import modular tool components
 import { toolDeclarations } from "./tools/declarations.js";
-import { multiply, multiplyMany } from "./tools/multiply.js";
+import {
+    multiply,
+    multiplyMany
+} from "./tools/multiply.js";
 import { getPrimeNumbers } from "./tools/primeNumbers.js";
-import { toolRegistry, executeToolCall } from "./tools/registry.js";
+import {
+    toolRegistry,
+    executeToolCall
+} from "./tools/registry.js";
+
+// Import memory components
+import { buildContext } from "./memory/contextBuilder.js";
 
 // Re-export for external consumers or tests
-export { toolDeclarations, multiply, multiplyMany, getPrimeNumbers, toolRegistry, executeToolCall };
+export {
+    toolDeclarations,
+    multiply,
+    multiplyMany,
+    getPrimeNumbers,
+    toolRegistry,
+    executeToolCall
+};
 
 dotenv.config();
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
 const API_URL =
     `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
+
 // ============================================================================
-// Gemini API Integration: Sends prompts and receives function calls
+// Gemini API Integration
 // ============================================================================
+
 /**
- * Sends conversation messages and tool declarations to Gemini REST API.
- * @param {Array<object>} contents 
- * @param {Array<object>} [tools] 
- * @returns {Promise<object>} Complete candidate content object from Gemini
+ * Sends conversation messages, tool declarations and system instructions
+ * to the Gemini REST API.
+ *
+ * @param {Array<object>} contents
+ * @param {Array<object>} [tools]
+ * @param {string|null} [systemInstruction]
+ * @returns {Promise<object>}
  */
-export async function callGeminiApi(contents, tools = null) {
+export async function callGeminiApi(
+    contents,
+    tools = null,
+    systemInstruction = null
+) {
     const apiKey = process.env.GEMINI_API_KEY;
 
     if (!apiKey) {
-        throw new Error("GEMINI_API_KEY is missing. Please set GEMINI_API_KEY in your .env file.");
+        throw new Error(
+            "GEMINI_API_KEY is missing. Please set GEMINI_API_KEY in your .env file."
+        );
     }
 
     const payload = {
         contents
     };
+
+    if (systemInstruction) {
+        payload.systemInstruction = {
+            parts: [{ text: systemInstruction }]
+        };
+    }
 
     if (tools && tools.length > 0) {
         payload.tools = tools;
@@ -56,24 +92,35 @@ export async function callGeminiApi(contents, tools = null) {
 
         if (!response.ok) {
             throw new Error(
-                `Gemini API Error (${response.status}): ${data.error?.message || "Unknown error"}`
+                `Gemini API Error (${response.status}): ${data.error?.message || "Unknown error"
+                }`
             );
         }
 
         const candidate = data.candidates?.[0];
+
         if (!candidate || !candidate.content) {
             const finishReason = candidate?.finishReason;
+
             if (finishReason) {
-                throw new Error(`Gemini response stopped: ${finishReason}`);
+                throw new Error(
+                    `Gemini response stopped: ${finishReason}`
+                );
             }
-            throw new Error("Gemini returned no content or candidates.");
+
+            throw new Error(
+                "Gemini returned no content or candidates."
+            );
         }
 
-        // Return candidate.content unmodified to preserve thought signatures and original parts
+        // Preserve the original content, parts and thought signatures.
         return candidate.content;
 
     } catch (error) {
-        if (error.name === "TimeoutError" || error.name === "AbortError") {
+        if (
+            error.name === "TimeoutError" ||
+            error.name === "AbortError"
+        ) {
             throw new Error("Gemini request timed out");
         }
 
@@ -81,25 +128,33 @@ export async function callGeminiApi(contents, tools = null) {
     }
 }
 
+
 // Backward-compatible alias
 export const generateResponse = callGeminiApi;
 
+
 // ============================================================================
-// Conversation Manager: Maintains user, model, and tool-response history
+// Agent Loop + Memory Integration
 // ============================================================================
+
 /**
- * Executes a single conversational agent turn with maximum tool-round protection.
- * Incomplete cycles (errors or exceeded tool-calling rounds) are never committed to conversationHistory.
+ * Executes one complete conversational agent turn.
  *
- * @param {string} userInput - The user's input text
- * @param {Array<object>} conversationHistory - The cumulative conversation history array to update upon success
- * @param {object} [options]
- * @param {Function} [options.callApi=callGeminiApi] - Function to call Gemini REST API
- * @param {Function} [options.executeTool=executeToolCall] - Function to execute tool calls
- * @param {Array<object>} [options.declarations=toolDeclarations] - Tool declarations
- * @param {number} [options.maxToolRounds=5] - Maximum allowed tool-calling rounds
- * @param {object} [options.logger=console] - Logger for user-facing terminal output
- * @returns {Promise<{ textResponse: string, turnRounds: number }>}
+ * Flow:
+ * 1. Retrieve relevant memories.
+ * 2. Build Gemini context.
+ * 3. Send user message and memory context to Gemini.
+ * 4. Execute requested tools.
+ * 5. Continue tool-calling rounds when needed.
+ * 6. Generate final response.
+ * 7. Commit successful conversation history.
+ *
+ * Incomplete turns are not committed to conversationHistory.
+ *
+ * @param {string} userInput
+ * @param {Array<object>} conversationHistory
+ * @param {object} options
+ * @returns {Promise<{textResponse: string, turnRounds: number}>}
  */
 export async function runConversationTurn(
     userInput,
@@ -112,72 +167,128 @@ export async function runConversationTurn(
         logger = console
     } = {}
 ) {
-    const userTurn = {
-        role: "user",
-        parts: [{ text: userInput }]
-    };
+    const trimmedInput = userInput?.trim();
 
-    // Work on isolated active turn history; do not mutate conversationHistory until fully resolved
-    const activeTurns = [...conversationHistory, userTurn];
+    if (!trimmedInput) {
+        throw new Error("User input must not be empty.");
+    }
+
+    if (!Array.isArray(conversationHistory)) {
+        throw new Error("Conversation history must be an array.");
+    }
+
+    // ------------------------------------------------------------------------
+    // 1. Retrieve memories and build context for this user turn.
+    // ------------------------------------------------------------------------
+
+    const context = await buildContext(
+        trimmedInput,
+        conversationHistory
+    );
+
+    // Work on isolated history.
+    // Do not mutate the original history until the turn succeeds.
+    const activeTurns = [...context.contents];
+
+    // Store the same system instruction for every API call in this turn.
+    const systemInstruction = context.systemInstruction;
+
+    logger.log("\nBuilding agent context with relevant memories...");
+
+    // ------------------------------------------------------------------------
+    // 2. Initial Gemini request with memory context.
+    // ------------------------------------------------------------------------
 
     logger.log("\nGemini is thinking...");
 
-    // 1. Initial call to Gemini with tools
-    let modelContent = await callApi(activeTurns, declarations);
+    let modelContent = await callApi(
+        activeTurns,
+        declarations,
+        systemInstruction
+    );
 
     let round = 0;
 
-    // Loop while under the maximum allowed tool rounds
+    // ------------------------------------------------------------------------
+    // 3. Agent loop: execute tools until Gemini returns a final response.
+    // ------------------------------------------------------------------------
+
     while (round < maxToolRounds) {
-        // Inspect every part of returned model content for functionCall
+
         const functionCalls = modelContent.parts
             ?.filter(part => part.functionCall)
             .map(part => part.functionCall) || [];
 
+        // No more tool calls: Gemini has finished its tool requests.
         if (functionCalls.length === 0) {
-            // No function calls: normal text response reached
             break;
         }
 
         round++;
-        logger.log(`\n[Function Calling]: Round ${round}/${maxToolRounds} - Model invoked ${functionCalls.length} tool(s):`);
+
+        logger.log(
+            `\n[Function Calling]: Round ${round}/${maxToolRounds} - Model invoked ${functionCalls.length} tool(s):`
+        );
+
         for (const call of functionCalls) {
-            logger.log(`  -> ${call.name}(${JSON.stringify(call.args || {})})` + (call.id ? ` [id: ${call.id}]` : ""));
+            logger.log(
+                `  -> ${call.name}(${JSON.stringify(call.args || {})})` +
+                (call.id ? ` [id: ${call.id}]` : "")
+            );
         }
 
-        // Execute all function calls in parallel for this round
+        // --------------------------------------------------------------------
+        // 4. Execute independent tool calls in parallel.
+        // --------------------------------------------------------------------
+
         const functionResponseParts = await Promise.all(
             functionCalls.map(call => executeTool(call))
         );
 
-        // Append the complete original model response content (preserving thought signatures, parts, and IDs)
+        // Preserve the original model response.
         activeTurns.push(modelContent);
 
-        // Append matching functionResponse parts as a 'user' turn
+        // Append tool results as a user function-response turn.
         const functionResponseTurn = {
             role: "user",
             parts: functionResponseParts
         };
+
         activeTurns.push(functionResponseTurn);
 
         logger.log("\nGemini is processing tool response...");
 
-        // Send updated history back to Gemini
-        modelContent = await callApi(activeTurns, declarations);
+        // --------------------------------------------------------------------
+        // 5. Send updated conversation and the SAME memory context to Gemini.
+        // --------------------------------------------------------------------
+
+        modelContent = await callApi(
+            activeTurns,
+            declarations,
+            systemInstruction
+        );
     }
 
-    // Protection check: inspect if model content STILL contains unresolved function calls
+    // ------------------------------------------------------------------------
+    // 6. Protect against unresolved function calls.
+    // ------------------------------------------------------------------------
+
     const pendingCalls = modelContent.parts
         ?.filter(part => part.functionCall)
         .map(part => part.functionCall) || [];
 
     if (pendingCalls.length > 0) {
         throw new Error(
-            `Maximum tool-calling rounds (${maxToolRounds}) exceeded with ${pendingCalls.length} unresolved function call(s): ${pendingCalls.map(c => c.name).join(", ")}`
+            `Maximum tool-calling rounds (${maxToolRounds}) exceeded with ` +
+            `${pendingCalls.length} unresolved function call(s): ` +
+            `${pendingCalls.map(call => call.name).join(", ")}`
         );
     }
 
-    // Only commit when all function calls are fully resolved and final response is generated
+    // ------------------------------------------------------------------------
+    // 7. Extract final response.
+    // ------------------------------------------------------------------------
+
     activeTurns.push(modelContent);
 
     const textResponse = modelContent.parts
@@ -186,84 +297,126 @@ export async function runConversationTurn(
         .join("\n")
         .trim();
 
-    logger.log(`\nGemini:\n${textResponse || "(No text content generated)"}\n`);
+    logger.log(
+        `\nGemini:\n${textResponse || "(No text content generated)"}\n`
+    );
 
-    // Atomically commit successful turns to conversationHistory
+    // ------------------------------------------------------------------------
+    // 8. Commit successful conversation history.
+    // ------------------------------------------------------------------------
+
     conversationHistory.length = 0;
     conversationHistory.push(...activeTurns);
 
-    return { textResponse, turnRounds: round };
+    return {
+        textResponse,
+        turnRounds: round
+    };
 }
 
-export async function main() {
-    const rl = readline.createInterface({ input, output });
 
-    const closePromise = new Promise((resolve) => {
+// ============================================================================
+// CLI Application
+// ============================================================================
+
+export async function main() {
+    const rl = readline.createInterface({
+        input,
+        output
+    });
+
+    const closePromise = new Promise(resolve => {
         rl.once("close", () => resolve(null));
     });
 
-    // Handle Ctrl+C gracefully
+    // Handle Ctrl+C gracefully.
     rl.on("SIGINT", () => {
         console.log("\n\nExiting chatbot. Goodbye!\n");
         rl.close();
-        process.exit(0);
     });
 
     console.log("=========================================");
     console.log("       Gemini Conversational CLI         ");
-    console.log("       (with Function Calling)           ");
+    console.log("       (Memory + Function Calling)       ");
     console.log("=========================================");
+
     console.log(`Model: ${MODEL}`);
-    console.log("Available tools: multiply(a, b), multiplyMany(numbers), getPrimeNumbers(start, end)");
+
+    console.log(
+        "Available tools: multiply, multiplyMany, getPrimeNumbers"
+    );
+
+    console.log("Persistent memory: Enabled");
+
     console.log("Chat with Gemini! Type 'exit' to quit.\n");
 
-    // Maintain conversation history across user turns
+    // Maintain conversation history across user turns.
     const conversationHistory = [];
 
     try {
         while (true) {
+
             if (rl.closed) {
                 break;
             }
 
             const userInput = await Promise.race([
-                new Promise((resolve) => rl.question("You: ", resolve)),
+                new Promise(resolve => {
+                    rl.question("You: ", resolve);
+                }),
                 closePromise
             ]);
 
-            // If input stream ended (e.g. EOF or closed)
             if (userInput === null) {
                 break;
             }
 
             const trimmedInput = userInput.trim();
 
-            // Check for exit command
             if (trimmedInput.toLowerCase() === "exit") {
                 console.log("\nExiting chatbot. Goodbye!\n");
                 break;
             }
 
-            // Ignore empty inputs
             if (!trimmedInput) {
                 continue;
             }
 
             try {
-                await runConversationTurn(trimmedInput, conversationHistory);
+                await runConversationTurn(
+                    trimmedInput,
+                    conversationHistory
+                );
+
             } catch (error) {
-                console.error(`\n[Turn Error]: ${error.message}\n`);
-                console.log("Your conversation history has been preserved. Please ask another question or type 'exit' to quit.\n");
+                console.error(
+                    `\n[Turn Error]: ${error.message}\n`
+                );
+
+                console.log(
+                    "Your conversation history has been preserved. " +
+                    "Please ask another question or type 'exit' to quit.\n"
+                );
             }
         }
+
     } finally {
         rl.close();
     }
 }
 
-// Auto-run if executed directly
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"))) {
-    main();
-} else if (process.argv[1] && process.argv[1].endsWith("index.js")) {
-    main();
+
+// ============================================================================
+// Execute CLI only when this file is run directly.
+// ============================================================================
+
+const isMainModule =
+    process.argv[1] &&
+    import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+
+if (isMainModule) {
+    main().catch(error => {
+        console.error("\n[Fatal Application Error]:", error);
+        process.exitCode = 1;
+    });
 }
