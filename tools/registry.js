@@ -1,4 +1,3 @@
-
 /**
  * Tool Registry
  *
@@ -8,9 +7,13 @@
  */
 
 import { multiply, multiplyMany } from "./multiply.js";
+import { getPrimeNumbers } from "./primeNumbers.js";
 
 // Maximum number of values accepted by multiplyMany.
 const MAX_MULTIPLY_MANY_ITEMS = 100;
+
+// Maximum span allowed between start and end in getPrimeNumbers to prevent event loop blocking.
+const MAX_PRIME_RANGE_SPAN = 100000;
 
 /**
  * Validates that the input is a non-null, non-array object.
@@ -33,6 +36,28 @@ function validateNumericResult(result) {
         throw new Error(
             "Multiplication returned an invalid result. Expected a finite number."
         );
+    }
+
+    return result;
+}
+
+/**
+ * Validates that prime numbers result is an array of integers.
+ */
+function validatePrimeNumbersResult(result) {
+    if (!Array.isArray(result)) {
+        throw new Error(
+            "getPrimeNumbers returned an invalid result. Expected an array."
+        );
+    }
+
+    for (let i = 0; i < result.length; i++) {
+        const number = result[i];
+        if (typeof number !== "number" || !Number.isInteger(number)) {
+            throw new Error(
+                `Element at index ${i} in prime numbers result must be a valid integer. Received: ${JSON.stringify(number)}`
+            );
+        }
     }
 
     return result;
@@ -116,6 +141,46 @@ export const toolRegistry = {
         },
 
         validateResult: validateNumericResult
+    },
+
+    getPrimeNumbers: {
+        description: "Returns all prime numbers between a start and end value, inclusive.",
+
+        execute: getPrimeNumbers,
+
+        validate: (args) => {
+            validateArgumentsObject(args);
+
+            const { start, end } = args;
+
+            if (typeof start !== "number" || !Number.isInteger(start)) {
+                throw new Error(
+                    `Argument 'start' must be a valid integer. Received: ${JSON.stringify(start)}`
+                );
+            }
+
+            if (typeof end !== "number" || !Number.isInteger(end)) {
+                throw new Error(
+                    `Argument 'end' must be a valid integer. Received: ${JSON.stringify(end)}`
+                );
+            }
+
+            if (start > end) {
+                throw new Error(
+                    `Argument 'start' (${start}) cannot be greater than 'end' (${end}).`
+                );
+            }
+
+            if (end - start > MAX_PRIME_RANGE_SPAN) {
+                throw new Error(
+                    `Range between 'start' and 'end' cannot exceed ${MAX_PRIME_RANGE_SPAN}.`
+                );
+            }
+
+            return { start, end };
+        },
+
+        validateResult: validatePrimeNumbersResult
     }
 };
 

@@ -10,16 +10,16 @@ A modern, lightweight terminal chatbot built on Node.js 26 ES Modules that direc
 - **Function Calling via REST API:** Uses standard Gemini OpenAPI 3.0 tool declarations (`tools`, `functionDeclarations`, `functionCall`, `functionResponse`).
 - **Modular Tool Architecture:**
   - **Tool Declarations:** JSON Schema specifications describing tools to Gemini.
-  - **Functions as Tools:** Pure JavaScript implementations.
+  - **Functions as Tools:** Pure JavaScript implementations (`multiply`, `multiplyMany`, `getPrimeNumbers`).
   - **Tool Registry:** Whitelist mapping of allowed tools, schema validators, and dispatchers.
   - **Execution Engine:** Safe execution without `eval()` or `new Function()`.
 - **Security & Validation:**
-  - Strict type and numeric validation (`Number.isFinite`).
+  - Strict type and numeric validation (`Number.isFinite`, `Number.isInteger`).
   - Whitelist enforcement (rejects arbitrary or model-hallucinated function names).
   - Returns structured error payloads to Gemini instead of crashing the process.
   - Keeps `GEMINI_API_KEY` private in `.env`.
 - **Preserves Model Thought Signatures:** Maintains `candidate.content` intact (including `thought`, `thoughtSignature`, and `id` properties) as required by Gemini's multi-turn protocol.
-- **Multiple & Multi-Step Function Calls:** Handles multiple tool calls in a single response turn in parallel via `Promise.all`.
+- **Multiple & Multi-Step Function Calls:** Handles multiple tool calls in a single response turn in parallel via `Promise.all` and supports sequential multi-step tool workflows.
 - **Maximum Tool-Round Protection:** Enforces a configurable cap (default: 5 rounds) on consecutive tool invocations per turn. If unresolved calls remain after reaching the limit, it throws an error and aborts without corrupting conversation history.
 - **Robust Error Handling:** Resilient against network timeouts, HTTP errors, and malformed inputs while preserving existing conversation history.
 
@@ -32,6 +32,7 @@ llm-api-app/
 ├── index.js                  # Main CLI loop, Gemini REST integration & conversation manager
 ├── tools/
 │   ├── multiply.js           # Tools: multiply({ a, b }), multiplyMany({ numbers })
+│   ├── primeNumbers.js       # Tool: getPrimeNumbers({ start, end })
 │   ├── declarations.js       # Tool declarations: OpenAPI 3.0 JSON Schema
 │   ├── registry.js           # Trusted tool registry, input validation & safe execution
 │   └── index.js              # Barrel export module
@@ -116,7 +117,23 @@ Gemini:
 25 multiplied by 48 is 1,200.
 ```
 
-### 3. Multiple Function Calls in Parallel
+### 3. Prime Numbers Range (`getPrimeNumbers`)
+```text
+You: Find all prime numbers between 10 and 30.
+
+Gemini is thinking...
+
+[Function Calling]: Model invoked 1 tool(s):
+  -> getPrimeNumbers({"start":10,"end":30}) [id: call_primes_1]
+[Tool Executed]: getPrimeNumbers({"start":10,"end":30}) => [11,13,17,19,23,29]
+
+Gemini is processing tool response...
+
+Gemini:
+The prime numbers between 10 and 30 are 11, 13, 17, 19, 23, and 29.
+```
+
+### 4. Multiple Function Calls in Parallel
 ```text
 You: Multiply 125 by 32, and also multiply 100 by 99.
 
@@ -134,20 +151,26 @@ Gemini:
 125 multiplied by 32 is 4,000, and 100 multiplied by 99 is 9,900.
 ```
 
-### 4. Bulk List / Array Multiplication (`multiplyMany`)
+### 5. Multi-Step Chained Tool Execution (`getPrimeNumbers` -> `multiplyMany`)
 ```text
-You: Multiply all prime numbers from 1 to 50 and give output.
+You: Find prime numbers between 1 and 10 and multiply them together.
 
 Gemini is thinking...
 
-[Function Calling]: Model invoked 1 tool(s):
-  -> multiplyMany({"numbers":[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47]}) [id: call_primes]
-[Tool Executed]: multiplyMany({"numbers":[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47]}) => 614889782588491400
+[Function Calling]: Round 1/5 - Model invoked 1 tool(s):
+  -> getPrimeNumbers({"start":1,"end":10}) [id: call_p1]
+[Tool Executed]: getPrimeNumbers({"start":1,"end":10}) => [2,3,5,7]
+
+Gemini is processing tool response...
+
+[Function Calling]: Round 2/5 - Model invoked 1 tool(s):
+  -> multiplyMany({"numbers":[2,3,5,7]}) [id: call_m1]
+[Tool Executed]: multiplyMany({"numbers":[2,3,5,7]}) => 210
 
 Gemini is processing tool response...
 
 Gemini:
-The product of all prime numbers from 1 to 50 is 614,889,782,588,491,400.
+The prime numbers between 1 and 10 are 2, 3, 5, and 7, and their product is 210.
 ```
 
 ---
@@ -155,7 +178,7 @@ The product of all prime numbers from 1 to 50 is 614,889,782,588,491,400.
 ## How Function Calling Works (Gemini REST Protocol)
 
 1. **User Prompt:** The client sends the user message along with `toolDeclarations` inside the request body (`tools.functionDeclarations`).
-2. **Model Call Decision:** Gemini inspects the prompt. If math is required, it returns a candidate content containing `functionCall: { name: "multiply", args: { a, b }, id: "..." }`.
+2. **Model Call Decision:** Gemini inspects the prompt. If math or primes are required, it returns a candidate content containing `functionCall: { name: "getPrimeNumbers", args: { start, end }, id: "..." }`.
 3. **Execution & Validation:** The client matches `name` against `toolRegistry`, validates the arguments, and executes the JavaScript implementation.
 4. **History Update:** 
    - Appends the unmodified model turn (including thoughts and call IDs) to conversation history.
@@ -166,15 +189,15 @@ The product of all prime numbers from 1 to 50 is 614,889,782,588,491,400.
        "parts": [
          {
            "functionResponse": {
-             "name": "multiply",
-             "response": { "result": 1200 },
-             "id": "call_7a9f2"
+             "name": "getPrimeNumbers",
+             "response": { "result": [2, 3, 5, 7] },
+             "id": "call_p1"
            }
          }
        ]
      }
      ```
-5. **Final Synthesis:** Sends the updated conversation history back to Gemini, which returns the natural-language answer.
+5. **Final Synthesis:** Sends the updated conversation history back to Gemini, which returns the natural-language answer (or issues another function call).
 
 ---
 
@@ -187,11 +210,12 @@ npm test
 ```
 
 ### Test Coverage
-- **Tool Schema Validation:** Verifies OpenAPI 3.0 types and properties.
-- **Direct Execution:** Mathematical accuracy of `multiply`.
-- **Invalid Argument Handling:** Rejects non-numeric, `NaN`, and malformed payloads.
-- **Security Check:** Blocks unknown/untrusted tool names.
+- **Tool Schema Validation:** Verifies OpenAPI 3.0 types and properties for `multiply`, `multiplyMany`, and `getPrimeNumbers`.
+- **Direct Execution:** Mathematical accuracy of `multiply`, `multiplyMany`, and `getPrimeNumbers`.
+- **Invalid Argument Handling:** Rejects non-numeric, `NaN`, non-integer, `start > end`, and malformed payloads.
+- **Security Check:** Blocks unknown/untrusted tool names and prevents prototype pollution.
 - **Parallel Tool Execution:** Handles multiple tool calls simultaneously.
+- **Multi-Step Tool Chaining:** Tests sequential dependencies (e.g. `getPrimeNumbers` feeding `multiplyMany`).
 - **Multi-Turn Flow:** Ensures model thought signatures and call IDs are preserved across turns.
 - **Max Tool-Round Protection:** Enforces 5-round ceiling, detects pending calls, and prevents history corruption.
 - **Failure Isolation:** Verifies API and tool failures abort cleanly without polluting conversation history.

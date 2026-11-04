@@ -404,6 +404,58 @@ async function runTestSuite() {
         assert("Final text correctly mentions the product", result.textResponse.includes("614,889,782,588,491,400"));
     }
 
+    // -------------------------------------------------------------------------
+    // Test 10: Multi-step Chaining: getPrimeNumbers followed by multiplyMany
+    // -------------------------------------------------------------------------
+    console.log("\n--- Test 10: Multi-step Chaining (getPrimeNumbers -> multiplyMany) ---");
+    {
+        const conversationHistory = [];
+        let apiCallIndex = 0;
+        const mockResponses = [
+            // Round 1: Model calls getPrimeNumbers
+            {
+                role: "model",
+                parts: [{
+                    functionCall: {
+                        name: "getPrimeNumbers",
+                        args: { start: 1, end: 10 },
+                        id: "call_prime_step1"
+                    }
+                }]
+            },
+            // Round 2: Model calls multiplyMany with primes found
+            {
+                role: "model",
+                parts: [{
+                    functionCall: {
+                        name: "multiplyMany",
+                        args: { numbers: [2, 3, 5, 7] },
+                        id: "call_mult_step2"
+                    }
+                }]
+            },
+            // Final text synthesis
+            {
+                role: "model",
+                parts: [{ text: "The prime numbers between 1 and 10 are 2, 3, 5, and 7, and their product is 210." }]
+            }
+        ];
+
+        const mockApi = async () => mockResponses[apiCallIndex++];
+
+        const result = await runConversationTurn("Find prime numbers between 1 and 10 and multiply them.", conversationHistory, {
+            callApi: mockApi,
+            executeTool: executeToolCall,
+            declarations: toolDeclarations,
+            maxToolRounds: 5,
+            logger: silentLogger
+        });
+
+        assert("Executed in exactly 2 tool rounds", result.turnRounds === 2);
+        assert("Conversation history committed all 6 turns", conversationHistory.length === 6);
+        assert("Final text contains product 210", result.textResponse.includes("210"));
+    }
+
     console.log("\n================================================================");
     console.log(`TEST RESULTS: ${passed} Passed, ${failed} Failed`);
     console.log("================================================================\n");
@@ -414,4 +466,3 @@ async function runTestSuite() {
 }
 
 runTestSuite();
-

@@ -5,10 +5,11 @@ import { stdin as input, stdout as output } from "node:process";
 // Import modular tool components from their dedicated files
 import { toolDeclarations } from "./tools/declarations.js";
 import { multiply, multiplyMany } from "./tools/multiply.js";
+import { getPrimeNumbers } from "./tools/primeNumbers.js";
 import { toolRegistry, executeToolCall } from "./tools/registry.js";
 
 // Re-export for external consumers or tests
-export { toolDeclarations, multiply, multiplyMany, toolRegistry, executeToolCall };
+export { toolDeclarations, multiply, multiplyMany, getPrimeNumbers, toolRegistry, executeToolCall };
 
 dotenv.config();
 
@@ -213,7 +214,7 @@ export async function main() {
     console.log("       (with Function Calling)           ");
     console.log("=========================================");
     console.log(`Model: ${MODEL}`);
-    console.log("Available tools: multiply(a, b), multiplyMany(numbers)");
+    console.log("Available tools: multiply(a, b), multiplyMany(numbers), getPrimeNumbers(start, end)");
     console.log("Chat with Gemini! Type 'exit' to quit.\n");
 
     // Maintain conversation history across user turns

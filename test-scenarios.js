@@ -1,4 +1,5 @@
 import { multiply, multiplyMany } from "./tools/multiply.js";
+import { getPrimeNumbers } from "./tools/primeNumbers.js";
 import { toolDeclarations } from "./tools/declarations.js";
 import { toolRegistry, executeToolCall } from "./tools/registry.js";
 
@@ -48,6 +49,20 @@ async function runTests() {
         declMultiplyMany?.parameters?.properties?.numbers?.items?.type === "NUMBER"
     );
 
+    const declGetPrimeNumbers = decls?.find(d => d.name === "getPrimeNumbers");
+    assert("Tool declaration exists and is named 'getPrimeNumbers'", declGetPrimeNumbers !== undefined);
+    assert("getPrimeNumbers description is defined", typeof declGetPrimeNumbers?.description === "string");
+    assert("getPrimeNumbers parameters type is OBJECT", declGetPrimeNumbers?.parameters?.type === "OBJECT");
+    assert("getPrimeNumbers requires ['start', 'end']", 
+        Array.isArray(declGetPrimeNumbers?.parameters?.required) &&
+        declGetPrimeNumbers.parameters.required.includes("start") &&
+        declGetPrimeNumbers.parameters.required.includes("end")
+    );
+    assert("getPrimeNumbers properties.start and end are type INTEGER",
+        declGetPrimeNumbers?.parameters?.properties?.start?.type === "INTEGER" &&
+        declGetPrimeNumbers?.parameters?.properties?.end?.type === "INTEGER"
+    );
+
     // ----------------------------------------------------
     // Test 2: Direct Tool Implementation (multiply)
     // ----------------------------------------------------
@@ -68,7 +83,26 @@ async function runTests() {
     );
 
     // ----------------------------------------------------
-    // Scenario 5: Invalid Tool Arguments (multiply & multiplyMany)
+    // Test 4: Direct Tool Implementation (getPrimeNumbers)
+    // ----------------------------------------------------
+    const primes1To10 = getPrimeNumbers({ start: 1, end: 10 });
+    assert("getPrimeNumbers(1, 10) returns [2, 3, 5, 7]", 
+        JSON.stringify(primes1To10) === JSON.stringify([2, 3, 5, 7])
+    );
+    const primes10To20 = getPrimeNumbers({ start: 10, end: 20 });
+    assert("getPrimeNumbers(10, 20) returns [11, 13, 17, 19]", 
+        JSON.stringify(primes10To20) === JSON.stringify([11, 13, 17, 19])
+    );
+    const primesFound1To50 = getPrimeNumbers({ start: 1, end: 50 });
+    assert("getPrimeNumbers(1, 50) returns all 15 primes correctly",
+        JSON.stringify(primesFound1To50) === JSON.stringify(primes1To50)
+    );
+    assert("getPrimeNumbers(-10, 1) returns empty array",
+        JSON.stringify(getPrimeNumbers({ start: -10, end: 1 })) === JSON.stringify([])
+    );
+
+    // ----------------------------------------------------
+    // Scenario 5: Invalid Tool Arguments (multiply, multiplyMany, getPrimeNumbers)
     // ----------------------------------------------------
     console.log("\n--- Testing Scenario 5: Invalid Tool Arguments ---");
     const invalidArg1 = await executeToolCall({
@@ -126,6 +160,45 @@ async function runTests() {
         typeof invalidMany3.functionResponse?.response?.error === "string"
     );
 
+    const invalidPrime1 = await executeToolCall({
+        name: "getPrimeNumbers",
+        args: { start: "one", end: 10 },
+        id: "call_prime_invalid_1"
+    });
+    assert("Rejects string argument 'start' in getPrimeNumbers",
+        typeof invalidPrime1.functionResponse?.response?.error === "string" &&
+        invalidPrime1.functionResponse?.id === "call_prime_invalid_1"
+    );
+
+    const invalidPrime2 = await executeToolCall({
+        name: "getPrimeNumbers",
+        args: { start: 1.5, end: 10 },
+        id: "call_prime_invalid_2"
+    });
+    assert("Rejects non-integer float argument 'start' in getPrimeNumbers",
+        typeof invalidPrime2.functionResponse?.response?.error === "string"
+    );
+
+    const invalidPrime3 = await executeToolCall({
+        name: "getPrimeNumbers",
+        args: { start: 50, end: 10 },
+        id: "call_prime_invalid_3"
+    });
+    assert("Rejects start > end in getPrimeNumbers",
+        typeof invalidPrime3.functionResponse?.response?.error === "string" &&
+        invalidPrime3.functionResponse.response.error.includes("greater than")
+    );
+
+    const invalidPrime4 = await executeToolCall({
+        name: "getPrimeNumbers",
+        args: { start: 0, end: 200000 },
+        id: "call_prime_invalid_4"
+    });
+    assert("Rejects range exceeding 100000 in getPrimeNumbers",
+        typeof invalidPrime4.functionResponse?.response?.error === "string" &&
+        invalidPrime4.functionResponse.response.error.includes("cannot exceed")
+    );
+
     // ----------------------------------------------------
     // Scenario 6: Unknown Tool Name
     // ----------------------------------------------------
@@ -142,20 +215,40 @@ async function runTests() {
     );
 
     // ----------------------------------------------------
+    // Scenario 7: Successful Execution of getPrimeNumbers via executeToolCall
+    // ----------------------------------------------------
+    console.log("\n--- Testing Scenario 7: Successful getPrimeNumbers Execution ---");
+    const primeCall = await executeToolCall({
+        name: "getPrimeNumbers",
+        args: { start: 1, end: 20 },
+        id: "call_prime_exec_1"
+    });
+    assert("getPrimeNumbers executes and returns correct prime array",
+        Array.isArray(primeCall.functionResponse?.response?.result) &&
+        JSON.stringify(primeCall.functionResponse.response.result) === JSON.stringify([2, 3, 5, 7, 11, 13, 17, 19]) &&
+        primeCall.functionResponse?.id === "call_prime_exec_1"
+    );
+
+    // ----------------------------------------------------
     // Scenario 8: Multiple Function Calls in Single Response
     // ----------------------------------------------------
     console.log("\n--- Testing Scenario 8: Multiple Function Calls ---");
     const multiCalls = [
         { name: "multiply", args: { a: 25, b: 48 }, id: "call_multi_1" },
         { name: "multiply", args: { a: 125, b: 32 }, id: "call_multi_2" },
-        { name: "multiplyMany", args: { numbers: [2, 3, 5, 7] }, id: "call_multi_3" }
+        { name: "multiplyMany", args: { numbers: [2, 3, 5, 7] }, id: "call_multi_3" },
+        { name: "getPrimeNumbers", args: { start: 1, end: 10 }, id: "call_multi_4" }
     ];
 
     const multiResponses = await Promise.all(multiCalls.map(c => executeToolCall(c)));
-    assert("Processed 3 tool responses", multiResponses.length === 3);
+    assert("Processed 4 tool responses", multiResponses.length === 4);
     assert("call_multi_1 result is 1200", multiResponses[0].functionResponse.response.result === 1200 && multiResponses[0].functionResponse.id === "call_multi_1");
     assert("call_multi_2 result is 4000", multiResponses[1].functionResponse.response.result === 4000 && multiResponses[1].functionResponse.id === "call_multi_2");
     assert("call_multi_3 result is 210", multiResponses[2].functionResponse.response.result === 210 && multiResponses[2].functionResponse.id === "call_multi_3");
+    assert("call_multi_4 result is [2, 3, 5, 7]", 
+        JSON.stringify(multiResponses[3].functionResponse.response.result) === JSON.stringify([2, 3, 5, 7]) &&
+        multiResponses[3].functionResponse.id === "call_multi_4"
+    );
 
     console.log("\n==================================================");
     console.log(`TEST RESULTS: ${passed} Passed, ${failed} Failed`);

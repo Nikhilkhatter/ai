@@ -40,6 +40,24 @@ export const toolDeclarations = [
                     },
                     required: ["numbers"]
                 }
+            },
+            {
+                name: "getPrimeNumbers",
+                description: "Returns all prime numbers between a start and end value, inclusive.",
+                parameters: {
+                    type: "OBJECT",
+                    properties: {
+                        start: {
+                            type: "INTEGER",
+                            description: "The starting integer of the range."
+                        },
+                        end: {
+                            type: "INTEGER",
+                            description: "The ending integer of the range."
+                        }
+                    },
+                    required: ["start", "end"]
+                }
             }
         ]
     }
