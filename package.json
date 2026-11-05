@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test-scenarios.js && node test-conversation-flow.js && node test-tool-rounds.js",
+    "test": "node test-scenarios.js && node test-conversation-flow.js && node test-tool-rounds.js && node test-memory-improvements.js",
     "start": "node index.js",
     "models": "node listModels.js"
   },

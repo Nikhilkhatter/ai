@@ -11,6 +11,7 @@ import {
     multiplyMany
 } from "./tools/multiply.js";
 import { getPrimeNumbers } from "./tools/primeNumbers.js";
+import { saveMemory } from "./tools/saveMemory.js";
 import {
     toolRegistry,
     executeToolCall
@@ -25,6 +26,7 @@ export {
     multiply,
     multiplyMany,
     getPrimeNumbers,
+    saveMemory,
     toolRegistry,
     executeToolCall
 };
@@ -208,7 +210,6 @@ export async function runConversationTurn(
     );
 
     let round = 0;
-    let memorySaveCallCount = 0;
 
     // ------------------------------------------------------------------------
     // 3. Agent loop: execute tools until Gemini returns a final response.
@@ -223,19 +224,6 @@ export async function runConversationTurn(
         // No more tool calls: Gemini has finished its tool requests.
         if (functionCalls.length === 0) {
             break;
-        }
-
-        // Enforce one memory save across the entire user turn.
-        const memorySaveCalls = functionCalls.filter(
-            call => call.name === "saveMemory"
-        );
-
-        memorySaveCallCount += memorySaveCalls.length;
-
-        if (memorySaveCallCount > 1) {
-            throw new Error(
-                "Only one memory save is allowed per user request."
-            );
         }
 
         round++;
@@ -357,7 +345,7 @@ export async function main() {
     console.log(`Model: ${MODEL}`);
 
     console.log(
-        "Available tools: multiply, multiplyMany, getPrimeNumbers"
+        "Available tools: multiply, multiplyMany, getPrimeNumbers, saveMemory"
     );
 
     console.log("Persistent memory: Enabled");

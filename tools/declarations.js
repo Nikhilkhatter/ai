@@ -62,18 +62,33 @@ export const toolDeclarations = [
             {
                 name: "saveMemory",
                 description:
-                    "Saves a user-provided fact or preference to persistent memory. Use only when the user explicitly asks you to remember or save information.",
+                    "Saves, updates, or merges user facts and preferences in persistent memory. Use 'save' to record new facts, 'update' to correct an existing memory by ID, or 'merge' to combine multiple related memories.",
                 parameters: {
                     type: "OBJECT",
                     properties: {
                         text: {
                             type: "STRING",
-                            description: "The factual information to remember."
+                            description: "The factual information to remember or the updated/merged text."
                         },
                         category: {
                             type: "STRING",
                             description:
                                 "Memory category: preferences, skills, experience, current_learning, projects, or general."
+                        },
+                        action: {
+                            type: "STRING",
+                            description: "Operation type: 'save' (default, records new fact), 'update' (modifies targetId), or 'merge' (combines sourceIds into targetId)."
+                        },
+                        targetId: {
+                            type: "STRING",
+                            description: "Memory UUID to update or use as merge target (required for 'update' and 'merge')."
+                        },
+                        sourceIds: {
+                            type: "ARRAY",
+                            description: "Array of obsolete memory UUIDs to delete after merging into targetId (required for 'merge').",
+                            items: {
+                                type: "STRING"
+                            }
                         }
                     },
                     required: ["text", "category"]

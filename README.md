@@ -30,15 +30,24 @@ A modern, lightweight terminal chatbot built on Node.js 26 ES Modules that direc
 ```
 llm-api-app/
 ├── index.js                  # Main CLI loop, Gemini REST integration & conversation manager
+├── data/
+│   └── memories.json         # Persisted JSON storage for user memories (gitignored)
+├── memory/
+│   ├── categories.js         # Canonical category taxonomy, aliases & normalizer
+│   ├── memoryStore.js        # Atomic persistent memory store (CRUD, search, dedup, merge)
+│   └── contextBuilder.js     # Dynamic memory search & categorized context builder
 ├── tools/
 │   ├── multiply.js           # Tools: multiply({ a, b }), multiplyMany({ numbers })
 │   ├── primeNumbers.js       # Tool: getPrimeNumbers({ start, end })
+│   ├── saveMemory.js         # Tool: saveMemory({ text, category, action, targetId, sourceIds })
 │   ├── declarations.js       # Tool declarations: OpenAPI 3.0 JSON Schema
 │   ├── registry.js           # Trusted tool registry, input validation & safe execution
 │   └── index.js              # Barrel export module
 ├── test-scenarios.js         # Unit test suite covering functional & security scenarios
 ├── test-conversation-flow.js # Multi-turn flow verification for conversation history
 ├── test-tool-rounds.js       # Maximum tool-round protection & cycle integrity test suite
+├── test-memory-improvements.js # Memory subsystem tests (normalization, dedup, updates, merging)
+├── listModels.js             # Utility to inspect available Gemini models
 ├── package.json              # Project scripts and configuration
 └── .env                      # API keys and environment variables
 ```

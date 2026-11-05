@@ -9,6 +9,7 @@
 import { multiply, multiplyMany } from "./multiply.js";
 import { getPrimeNumbers } from "./primeNumbers.js";
 import { saveMemory } from "./saveMemory.js";
+import { normalizeCategory } from "../memory/categories.js";
 
 // Maximum number of values accepted by multiplyMany.
 const MAX_MULTIPLY_MANY_ITEMS = 100;
@@ -59,6 +60,25 @@ function validatePrimeNumbersResult(result) {
                 `Element at index ${i} in prime numbers result must be a valid integer. Received: ${JSON.stringify(number)}`
             );
         }
+    }
+
+    return result;
+}
+
+/**
+ * Validates that memory operations return a valid response envelope.
+ */
+function validateMemoryResult(result) {
+    if (
+        !result ||
+        typeof result !== "object" ||
+        Array.isArray(result) ||
+        typeof result.success !== "boolean" ||
+        typeof result.action !== "string"
+    ) {
+        throw new Error(
+            "saveMemory returned an invalid result envelope. Expected object with success and action."
+        );
     }
 
     return result;
@@ -183,8 +203,10 @@ export const toolRegistry = {
 
         validateResult: validatePrimeNumbersResult
     },
+
     saveMemory: {
-        description: "Saves user information to persistent memory.",
+        description: "Saves, updates, or merges user information in persistent memory.",
+
         execute: saveMemory,
 
         validate: (args) => {
@@ -197,37 +219,42 @@ export const toolRegistry = {
                 throw new Error("Memory text must be a non-empty string.");
             }
 
-            if (
-                typeof args.category !== "string" ||
-                !args.category.trim()
-            ) {
-                throw new Error("Memory category must be a non-empty string.");
-            }
-
-            const allowedCategories = [
-                "preferences",
-                "skills",
-                "experience",
-                "current_learning",
-                "projects",
-                "general"
-            ];
-
-            const category = args.category.trim();
-
-            if (!allowedCategories.includes(category)) {
-                throw new Error("Invalid memory category.");
-            }
-
             if (args.text.trim().length > 1000) {
                 throw new Error("Memory text cannot exceed 1000 characters.");
             }
 
+            // Normalizes aliases (e.g. 'preference' -> 'preferences')
+            const category = normalizeCategory(args.category);
+
+            const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : "save";
+            const allowedActions = ["save", "add", "update", "merge"];
+            if (!allowedActions.includes(action)) {
+                throw new Error(`Invalid action '${args.action}'. Allowed: ${allowedActions.join(", ")}`);
+            }
+
+            if (action === "update" && (!args.targetId || typeof args.targetId !== "string" || !args.targetId.trim())) {
+                throw new Error("Argument 'targetId' is required for action 'update'.");
+            }
+
+            if (action === "merge") {
+                if (!args.targetId || typeof args.targetId !== "string" || !args.targetId.trim()) {
+                    throw new Error("Argument 'targetId' is required for action 'merge'.");
+                }
+                if (!Array.isArray(args.sourceIds) || args.sourceIds.length === 0) {
+                    throw new Error("Argument 'sourceIds' must be a non-empty array of IDs for action 'merge'.");
+                }
+            }
+
             return {
                 text: args.text.trim(),
-                category
+                category,
+                action,
+                targetId: args.targetId ? args.targetId.trim() : null,
+                sourceIds: Array.isArray(args.sourceIds) ? args.sourceIds.map(s => String(s).trim()) : null
             };
-        }
+        },
+
+        validateResult: validateMemoryResult
     }
 };
 
