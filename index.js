@@ -31,7 +31,7 @@ export {
 
 dotenv.config();
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
 
 const API_URL =
     `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -208,6 +208,7 @@ export async function runConversationTurn(
     );
 
     let round = 0;
+    let memorySaveCallCount = 0;
 
     // ------------------------------------------------------------------------
     // 3. Agent loop: execute tools until Gemini returns a final response.
@@ -222,6 +223,19 @@ export async function runConversationTurn(
         // No more tool calls: Gemini has finished its tool requests.
         if (functionCalls.length === 0) {
             break;
+        }
+
+        // Enforce one memory save across the entire user turn.
+        const memorySaveCalls = functionCalls.filter(
+            call => call.name === "saveMemory"
+        );
+
+        memorySaveCallCount += memorySaveCalls.length;
+
+        if (memorySaveCallCount > 1) {
+            throw new Error(
+                "Only one memory save is allowed per user request."
+            );
         }
 
         round++;

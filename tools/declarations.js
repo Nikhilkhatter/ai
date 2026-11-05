@@ -58,6 +58,26 @@ export const toolDeclarations = [
                     },
                     required: ["start", "end"]
                 }
+            },
+            {
+                name: "saveMemory",
+                description:
+                    "Saves a user-provided fact or preference to persistent memory. Use only when the user explicitly asks you to remember or save information.",
+                parameters: {
+                    type: "OBJECT",
+                    properties: {
+                        text: {
+                            type: "STRING",
+                            description: "The factual information to remember."
+                        },
+                        category: {
+                            type: "STRING",
+                            description:
+                                "Memory category: preferences, skills, experience, current_learning, projects, or general."
+                        }
+                    },
+                    required: ["text", "category"]
+                }
             }
         ]
     }

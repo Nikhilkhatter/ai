@@ -8,6 +8,7 @@
 
 import { multiply, multiplyMany } from "./multiply.js";
 import { getPrimeNumbers } from "./primeNumbers.js";
+import { saveMemory } from "./saveMemory.js";
 
 // Maximum number of values accepted by multiplyMany.
 const MAX_MULTIPLY_MANY_ITEMS = 100;
@@ -181,6 +182,52 @@ export const toolRegistry = {
         },
 
         validateResult: validatePrimeNumbersResult
+    },
+    saveMemory: {
+        description: "Saves user information to persistent memory.",
+        execute: saveMemory,
+
+        validate: (args) => {
+            validateArgumentsObject(args);
+
+            if (
+                typeof args.text !== "string" ||
+                !args.text.trim()
+            ) {
+                throw new Error("Memory text must be a non-empty string.");
+            }
+
+            if (
+                typeof args.category !== "string" ||
+                !args.category.trim()
+            ) {
+                throw new Error("Memory category must be a non-empty string.");
+            }
+
+            const allowedCategories = [
+                "preferences",
+                "skills",
+                "experience",
+                "current_learning",
+                "projects",
+                "general"
+            ];
+
+            const category = args.category.trim();
+
+            if (!allowedCategories.includes(category)) {
+                throw new Error("Invalid memory category.");
+            }
+
+            if (args.text.trim().length > 1000) {
+                throw new Error("Memory text cannot exceed 1000 characters.");
+            }
+
+            return {
+                text: args.text.trim(),
+                category
+            };
+        }
     }
 };
 

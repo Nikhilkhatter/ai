@@ -8,7 +8,7 @@ import {
 
 // Add a memory
 await addMemory({
-    text: "I prefer JavaScript over Python.",
+    text: "I prefer JavaScript over Python or TypeScript",
     category: "preference"
 });
 
@@ -18,7 +18,7 @@ await addMemory({
 });
 
 await addMemory({
-    text: "I prefer dark mode.",
+    text: "I prefer Light mode.",
     category: "preference"
 });
 

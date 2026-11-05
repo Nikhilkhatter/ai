@@ -5,7 +5,8 @@
   "main": "index.js",
   "scripts": {
     "test": "node test-scenarios.js && node test-conversation-flow.js && node test-tool-rounds.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "models": "node listModels.js"
   },
   "keywords": [],
   "author": "",
