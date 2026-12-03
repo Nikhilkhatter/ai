@@ -1,2 +1,2 @@
 # ai
-AI Automation
+AI Automation - LLM Integration.
